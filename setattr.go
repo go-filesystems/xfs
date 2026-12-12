@@ -18,11 +18,39 @@ func writeXfsLegacyTimespec(dst []byte, t time.Time) {
 	be.PutUint32(dst[4:], uint32(t.Nanosecond()))
 }
 
+// writeBigtime writes a bigtime on-disk timestamp at dst[0:8]: a big-endian
+// uint64 count of nanoseconds since the bigtime epoch (unix time -2^31). It is
+// the inverse of decodeInodeTime; values before the epoch clamp to 0 and values
+// past the uint64 range clamp to the maximum.
+func writeBigtime(dst []byte, t time.Time) {
+	sec := t.Unix() + xfsBigtimeEpochOffset
+	var total uint64
+	switch {
+	case sec < 0:
+		total = 0
+	case uint64(sec) > (^uint64(0)-999_999_999)/1_000_000_000:
+		total = ^uint64(0)
+	default:
+		total = uint64(sec)*1_000_000_000 + uint64(t.Nanosecond())
+	}
+	binary.BigEndian.PutUint64(dst[0:], total)
+}
+
+// writeInodeTime stamps the timestamp at raw[off:] in the encoding the inode
+// uses: bigtime when the inode carries XFS_DIFLAG2_BIGTIME, legacy otherwise.
+func writeInodeTime(raw []byte, off int, t time.Time) {
+	if inodeHasBigtime(raw) {
+		writeBigtime(raw[off:], t)
+		return
+	}
+	writeXfsLegacyTimespec(raw[off:], t)
+}
+
 // bumpCTime stamps the inode's ctime field with the current time. Called
 // from every setattr path: POSIX considers any inode-metadata change a
 // "change time" event.
 func bumpCTime(in *inode) {
-	writeXfsLegacyTimespec(in.raw[inoOffCTime:], time.Now().UTC())
+	writeInodeTime(in.raw, inoOffCTime, time.Now().UTC())
 }
 
 // chownInode updates the uid/gid of the inode at path. ctime is refreshed.
@@ -62,8 +90,8 @@ func chtimesInode(rw readerWriterAt, partOff int64, sb *superblock, path string,
 	if err != nil {
 		return fmt.Errorf("xfs chtimes: %q: %w", path, err)
 	}
-	writeXfsLegacyTimespec(in.raw[inoOffATime:], atime.UTC())
-	writeXfsLegacyTimespec(in.raw[inoOffMTime:], mtime.UTC())
+	writeInodeTime(in.raw, inoOffATime, atime.UTC())
+	writeInodeTime(in.raw, inoOffMTime, mtime.UTC())
 	bumpCTime(in)
 	return writeInode(rw, partOff, sb, in)
 }

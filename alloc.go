@@ -248,11 +248,17 @@ func syncSuperblockCounts(rw readerWriterAt, partOff int64, sb *superblock) erro
 
 // readAGBlock reads an AG-relative block by converting to absolute first.
 func readAGBlock(r io.ReaderAt, partOff int64, sb *superblock, ag, agRel uint32) ([]byte, error) {
+	if agRel >= sb.agLength(ag) {
+		return nil, fmt.Errorf("xfs: AG %d block %d beyond AG length: %w", ag, agRel, ErrBlockOutOfRange)
+	}
 	return readRawBlock(r, partOff, sb, sb.agAbsBlock(ag, agRel))
 }
 
 // writeAGBlock writes an AG-relative block, updating the v5 B-tree CRC.
 func writeAGBTree(rw io.WriterAt, partOff int64, sb *superblock, ag, agRel uint32, blk []byte) error {
+	if agRel >= sb.agLength(ag) {
+		return fmt.Errorf("xfs: AG %d block %d beyond AG length: %w", ag, agRel, ErrBlockOutOfRange)
+	}
 	if sb.hasCRC {
 		updateCRC(blk, btreeCRCOff, len(blk))
 	}
@@ -649,9 +655,20 @@ func bnoUpdateRecord(rw readerWriterAt, partOff int64, sb *superblock, ag uint32
 func bnoFindRecord(rw readerWriterAt, partOff int64, sb *superblock, ag uint32, rootRel uint32, level int, agStartRel uint32) (uint32, []byte, int, error) {
 	hdrSize := sb.agBTreeHdrSize()
 	agRel := rootRel
+	guard := safeio.NewLoopGuard(allocBTreeMaxSteps)
+	var seen safeio.VisitSet
 	for {
+		if err := guard.Next(); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: bno B-tree AG %d traversal: %w", ag, err)
+		}
+		if err := seen.Check(uint64(agRel)); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: bno B-tree AG %d cycle: %w", ag, err)
+		}
 		blk, err := allocReadAGBlock(rw, partOff, sb, ag, agRel)
 		if err != nil {
+			return 0, nil, 0, err
+		}
+		if err := checkBtreeNode(blk, hdrSize, allocRecSize, allocKeySize+allocPtrSize); err != nil {
 			return 0, nil, 0, err
 		}
 		lvl := int(binary.BigEndian.Uint16(blk[4:]))
@@ -790,10 +807,21 @@ func cntInsertRecord(rw readerWriterAt, partOff int64, sb *superblock, ag uint32
 func allocBTreeInsert(rw readerWriterAt, partOff int64, sb *superblock, ag uint32, rootRel uint32, level int, agStartRel, nBlocks uint32, bnoSort bool) error {
 	hdrSize := sb.agBTreeHdrSize()
 	agRel := rootRel
+	guard := safeio.NewLoopGuard(allocBTreeMaxSteps)
+	var seen safeio.VisitSet
 
 	for {
+		if err := guard.Next(); err != nil {
+			return fmt.Errorf("xfs: bno/cnt B-tree AG %d traversal: %w", ag, err)
+		}
+		if err := seen.Check(uint64(agRel)); err != nil {
+			return fmt.Errorf("xfs: bno/cnt B-tree AG %d cycle: %w", ag, err)
+		}
 		blk, err := allocReadAGBlock(rw, partOff, sb, ag, agRel)
 		if err != nil {
+			return err
+		}
+		if err := checkBtreeNode(blk, hdrSize, allocRecSize, allocKeySize+allocPtrSize); err != nil {
 			return err
 		}
 		lvl := int(binary.BigEndian.Uint16(blk[4:]))
@@ -970,9 +998,20 @@ func bits64(v uint64) int {
 func inobtFindFree(rw readerWriterAt, partOff int64, sb *superblock, ag uint32, rootRel uint32, level int) (uint32, []byte, int, error) {
 	hdrSize := sb.agBTreeHdrSize()
 	agRel := rootRel
+	guard := safeio.NewLoopGuard(allocBTreeMaxSteps)
+	var seen safeio.VisitSet
 	for {
+		if err := guard.Next(); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: inobt AG %d traversal: %w", ag, err)
+		}
+		if err := seen.Check(uint64(agRel)); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: inobt AG %d cycle: %w", ag, err)
+		}
 		blk, err := allocReadAGBlock(rw, partOff, sb, ag, agRel)
 		if err != nil {
+			return 0, nil, 0, err
+		}
+		if err := checkBtreeNode(blk, hdrSize, inobtRecSize, inobtKeySize+inobtPtrSize); err != nil {
 			return 0, nil, 0, err
 		}
 		lvl := int(binary.BigEndian.Uint16(blk[4:]))
@@ -1046,9 +1085,20 @@ func freeInode(rw readerWriterAt, partOff int64, sb *superblock, ino uint64) err
 func inobtFindRecord(rw readerWriterAt, partOff int64, sb *superblock, ag uint32, rootRel uint32, level int, agRelIno uint32) (uint32, []byte, int, error) {
 	hdrSize := sb.agBTreeHdrSize()
 	agRel := rootRel
+	guard := safeio.NewLoopGuard(allocBTreeMaxSteps)
+	var seen safeio.VisitSet
 	for {
+		if err := guard.Next(); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: inobt AG %d traversal: %w", ag, err)
+		}
+		if err := seen.Check(uint64(agRel)); err != nil {
+			return 0, nil, 0, fmt.Errorf("xfs: inobt AG %d cycle: %w", ag, err)
+		}
 		blk, err := allocReadAGBlock(rw, partOff, sb, ag, agRel)
 		if err != nil {
+			return 0, nil, 0, err
+		}
+		if err := checkBtreeNode(blk, hdrSize, inobtRecSize, inobtKeySize+inobtPtrSize); err != nil {
 			return 0, nil, 0, err
 		}
 		lvl := int(binary.BigEndian.Uint16(blk[4:]))

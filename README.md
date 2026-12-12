@@ -10,6 +10,11 @@ Pure-Go read/write access to XFS filesystem images — no root privileges, no ex
 
 Supports v5 XFS images (CRC32c metadata checksums, ftype). MBR/GPT partition tables are auto-detected.
 
+Limitations: checksums are verified on read for the superblock, AGF, AGI and
+inodes only (btree and directory blocks are not yet verified); the journal is
+not replayed (unclean images are opened as-is); the free-inode btree (finobt)
+and reverse-map btree (rmapbt) are not maintained on write.
+
 ## References
 
 https://docs.kernel.org/filesystems/xfs/index.html

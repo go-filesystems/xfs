@@ -9,8 +9,8 @@ import (
 // POSIX behavior for operations that modify the file body (truncate, write).
 func bumpMTimeCTime(in *inode) {
 	now := time.Now().UTC()
-	writeXfsLegacyTimespec(in.raw[inoOffMTime:], now)
-	writeXfsLegacyTimespec(in.raw[inoOffCTime:], now)
+	writeInodeTime(in.raw, inoOffMTime, now)
+	writeInodeTime(in.raw, inoOffCTime, now)
 }
 
 // truncateInode resizes the regular file at p to newSize bytes.

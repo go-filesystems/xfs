@@ -130,8 +130,8 @@ func TestAuditValidateGeometryDBlocks(t *testing.T) {
 	}
 	small := hsb()
 	small.dBlocks, small.agBlocks, small.agCount = 10, 100, 1
-	if err := validateGeometry(small); err == nil || !strings.Contains(err.Error(), "sb_agblocks") {
-		t.Errorf("agblocks > dblocks: err = %v, want sb_agblocks refusal", err)
+	if err := validateGeometry(small); err != nil {
+		t.Errorf("single-AG volume with agblocks > dblocks (shrunk by growfs) refused: %v", err)
 	}
 	cnt := hsb()
 	cnt.agCount = 3
