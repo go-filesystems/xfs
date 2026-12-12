@@ -135,6 +135,7 @@ func buildInodeBuf(num uint64, mode uint16, format uint8, size uint64) []byte {
 	buf[inoOffFormat] = format
 	be.PutUint64(buf[inoOffSize:], size)
 	be.PutUint64(buf[inoOffIno:], num)
+	updateCRC(buf, inoOffCRC, len(buf))
 	return buf
 }
 

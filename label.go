@@ -48,7 +48,7 @@ func (fs *xfsFS) SetLabel(label string) error {
 
 	for ag := uint32(0); ag < fs.sb.agCount; ag++ {
 		sbOff := fs.partOffset + fs.sb.agByteOffset(ag)
-		buf := make([]byte, 512)
+		buf := make([]byte, fs.sb.sectSize())
 		if _, err := fs.f.ReadAt(buf, sbOff); err != nil {
 			return fmt.Errorf("xfs SetLabel: read AG %d superblock: %w", ag, err)
 		}
@@ -64,7 +64,7 @@ func (fs *xfsFS) SetLabel(label string) error {
 		copy(buf[labelFieldOffset:], b)
 
 		if fs.sb.hasCRC {
-			updateCRC(buf, sbOffCRC, sbCRCLen)
+			updateCRC(buf, sbOffCRC, len(buf))
 		}
 
 		if _, err := fs.f.WriteAt(buf, sbOff); err != nil {

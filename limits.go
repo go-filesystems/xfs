@@ -91,6 +91,33 @@ func validateExtents(exts []extent, ino uint64) error {
 	return checkRuns(exts, ino, "physical block", func(e extent) uint64 { return e.startBlock })
 }
 
+// checkExtentsInVolume refuses an extent list with a record whose physical run
+// leaves its allocation group or the data area (sb.checkFsbRun), so no caller
+// of an extent list has to remember to bound a record before using it.
+func checkExtentsInVolume(sb *superblock, exts []extent, ino uint64) error {
+	for _, e := range exts {
+		if e.count == 0 {
+			continue
+		}
+		if err := sb.checkFsbRun(e.startBlock, uint64(e.count)); err != nil {
+			return fmt.Errorf("xfs: inode %d: extent: %w", ino, err)
+		}
+	}
+	return nil
+}
+
+// inlineExtentsIn is inlineExtents plus the volume bound.
+func inlineExtentsIn(sb *superblock, in *inode) ([]extent, error) {
+	exts, err := inlineExtents(in)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkExtentsInVolume(sb, exts, in.num); err != nil {
+		return nil, err
+	}
+	return exts, nil
+}
+
 func checkRuns(exts []extent, ino uint64, kind string, start func(extent) uint64) error {
 	ordered := true
 	var prevEnd uint64

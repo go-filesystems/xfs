@@ -535,6 +535,9 @@ func (fs *xfsFS) Chtimes(path string, atime, mtime time.Time) error {
 // the offset cannot be represented.
 func blockByteOffset(partOff int64, sb *superblock, fsbno uint64) (int64, error) {
 	bs := int64(sb.blockSize)
+	if err := sb.checkFsbRun(fsbno, 1); err != nil {
+		return 0, err
+	}
 	phys := sb.fsbToPhysBlock(fsbno)
 	// phys*bs must not overflow int64, and partOff+that must not either.
 	if bs <= 0 || phys > uint64((1<<63-1-partOff)/bs) {
@@ -563,7 +566,17 @@ func readRawBlock(f io.ReaderAt, partOff int64, sb *superblock, blockNum uint64)
 
 // writeRawBlock writes one filesystem block by packed fsbno (see fsbToPhysBlock).
 func writeRawBlock(f io.WriterAt, partOff int64, sb *superblock, blockNum uint64, data []byte) error {
-	off := partOff + int64(sb.fsbToPhysBlock(blockNum))*int64(sb.blockSize)
+	off, err := blockByteOffset(partOff, sb, blockNum)
+	if err != nil {
+		return err
+	}
+	// A write may span several blocks (multi-block directory buffers); the
+	// whole run must stay inside the allocation group.
+	if n := (uint64(len(data)) + uint64(sb.blockSize) - 1) / uint64(sb.blockSize); n > 1 {
+		if err := sb.checkFsbRun(blockNum, n); err != nil {
+			return err
+		}
+	}
 	if _, err := f.WriteAt(data, off); err != nil {
 		return fmt.Errorf("xfs: write block %d: %w", blockNum, err)
 	}

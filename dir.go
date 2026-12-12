@@ -463,7 +463,7 @@ func findFreeSlot(blk []byte, need int, hasFType, hasCRC bool) int {
 		freetag := binary.BigEndian.Uint16(blk[off:])
 		if freetag == dirFreeTag {
 			length := int(binary.BigEndian.Uint16(blk[off+2:]))
-			if length < 8 {
+			if length < 8 || off+length > len(blk) {
 				return -1
 			}
 			if length >= need {
@@ -550,6 +550,9 @@ func addEntryToSFDir(in *inode, childIno uint64, name string, ftype uint8, sb *s
 	forkCap := int(sb.inodeSize) - inodeCoreSize
 	if in.forkOff != 0 {
 		forkCap = int(in.forkOff) * 8 // attr fork at forkoff*8 bytes into data fork
+	}
+	if forkCap > len(in.raw)-inodeCoreSize {
+		forkCap = len(in.raw) - inodeCoreSize
 	}
 	if sfSize+extra > forkCap {
 		return false

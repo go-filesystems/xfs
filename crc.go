@@ -2,6 +2,7 @@ package filesystem_xfs
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -37,6 +38,19 @@ func verifyCRC(buf []byte, crcOff, length int) bool {
 		return stored == crc32.Checksum(tmp, castagnoli)
 	}
 	return stored == crc32.Checksum(buf[:length], castagnoli)
+}
+
+// ErrBadChecksum is returned, wrapped, when a v5 metadata structure read from
+// the image carries a CRC32c that does not match its contents (corruption or a
+// forged structure).
+var ErrBadChecksum = errors.New("xfs: metadata checksum mismatch")
+
+// checkCRC verifies buf against its embedded CRC and names what failed.
+func checkCRC(buf []byte, crcOff int, what string) error {
+	if !verifyCRC(buf, crcOff, len(buf)) {
+		return fmt.Errorf("xfs: %s: %w", what, ErrBadChecksum)
+	}
+	return nil
 }
 
 // readBytes is a convenience helper that reads exactly len(buf) bytes at off.

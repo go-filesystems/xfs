@@ -147,6 +147,9 @@ func writeExtentsInPlace(rw readerWriterAt, partOff int64, sb *superblock, in *i
 	total := int64(len(data))
 
 	for _, e := range exts {
+		if err := sb.checkFsbRun(e.startBlock, uint64(e.count)); err != nil {
+			return err
+		}
 		physOff := partOff + int64(sb.fsbToPhysBlock(e.startBlock))*bs
 		for b := uint32(0); b < e.count; b++ {
 			blk := make([]byte, bs)
@@ -264,6 +267,9 @@ func writeExtentList(in *inode, exts []extent) error {
 // per-block step (+b) is applied to the physical base.
 func writeBlocksData(rw io.WriterAt, partOff int64, sb *superblock, absStartBlock uint64, nBlocks uint32, data []byte) error {
 	bs := int64(sb.blockSize)
+	if err := sb.checkFsbRun(absStartBlock, uint64(nBlocks)); err != nil {
+		return err
+	}
 	physBase := int64(sb.fsbToPhysBlock(absStartBlock))
 	for b := uint32(0); b < nBlocks; b++ {
 		blk := make([]byte, bs)

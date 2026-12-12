@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"time"
 )
 
@@ -135,6 +136,9 @@ func inoFromAGRel(sb *superblock, ag uint32, agRel uint32) uint64 {
 
 // readInode reads the inode with number ino.
 func readInode(r io.ReaderAt, partOff int64, sb *superblock, ino uint64) (*inode, error) {
+	if err := sb.checkIno(ino); err != nil {
+		return nil, err
+	}
 	off := inodeByteOff(sb, partOff, ino)
 	buf := make([]byte, sb.inodeSize)
 	if err := readBytes(r, off, buf); err != nil {
@@ -144,6 +148,16 @@ func readInode(r io.ReaderAt, partOff int64, sb *superblock, ino uint64) (*inode
 	magic := be.Uint16(buf[inoOffMagic:])
 	if magic != magicInode {
 		return nil, fmt.Errorf("xfs: inode %d bad magic 0x%04X", ino, magic)
+	}
+	if sb.hasCRC {
+		// xfs_dinode_verify: a v5 filesystem has only v3 inodes, each with a
+		// CRC32c over the whole inode (di_crc at offset 100).
+		if buf[inoOffVersion] != 3 {
+			return nil, fmt.Errorf("xfs: inode %d: version %d on a v5 filesystem: %w", ino, buf[inoOffVersion], ErrBadChecksum)
+		}
+		if err := checkCRC(buf, inoOffCRC, fmt.Sprintf("inode %d", ino)); err != nil {
+			return nil, err
+		}
 	}
 	in := &inode{
 		num:     ino,
@@ -155,12 +169,25 @@ func readInode(r io.ReaderAt, partOff int64, sb *superblock, ino uint64) (*inode
 		forkOff: buf[inoOffForkOff],
 		raw:     buf,
 	}
+	// di_forkoff is in 8-byte units from the start of the data fork; the
+	// attribute fork cannot start past the end of the inode literal area
+	// (xfs_dinode_verify). Trusting it raw let a short-form directory believe
+	// it had up to 2040 bytes in a ~336-byte fork.
+	if int(in.forkOff)*8 > len(buf)-inodeCoreSize {
+		return nil, fmt.Errorf("xfs: inode %d: di_forkoff %d beyond the inode literal area: %w", ino, in.forkOff, ErrBlockOutOfRange)
+	}
 	// Modern mkfs.xfs sets the NREXT64 feature, which moves the data-fork
 	// extent count into the 64-bit di_big_nextents field; the legacy
 	// di_nextents slot reads as 0. Without this, every extent-based file,
 	// directory, or symlink on a kernel-created image looks empty.
 	if buf[inoOffVersion] >= 3 && be.Uint64(buf[inoOffFlags2:])&xfsDiflag2Nrext64 != 0 {
-		in.nExts = uint32(be.Uint64(buf[inoOffBigNExtents:]))
+		// Saturate rather than truncate: a count above 2^32-1 must stay
+		// "too many extents", not wrap to a small plausible number.
+		big := be.Uint64(buf[inoOffBigNExtents:])
+		if big > math.MaxUint32 {
+			big = math.MaxUint32
+		}
+		in.nExts = uint32(big)
 	}
 	return in, nil
 }
@@ -168,6 +195,9 @@ func readInode(r io.ReaderAt, partOff int64, sb *superblock, ino uint64) (*inode
 // writeInode writes a (possibly modified) inode back to the image, updating
 // the CRC for v5 inodes.
 func writeInode(rw io.WriterAt, partOff int64, sb *superblock, in *inode) error {
+	if err := sb.checkIno(in.num); err != nil {
+		return err
+	}
 	if sb.hasCRC {
 		updateCRC(in.raw, inoOffCRC, int(sb.inodeSize))
 	}

@@ -58,7 +58,7 @@ func truncateInode(rw readerWriterAt, partOff int64, sb *superblock, p string, n
 
 	case inodeFmtExtents:
 		blockSize := uint64(sb.blockSize)
-		exts, err := inlineExtents(in)
+		exts, err := inlineExtentsIn(sb, in)
 		if err != nil {
 			return fmt.Errorf("xfs truncate: read extents: %w", err)
 		}

@@ -38,7 +38,7 @@ func readFileData(r io.ReaderAt, partOff int64, sb *superblock, in *inode) ([]by
 		return out, nil
 
 	case inodeFmtExtents:
-		exts, err := inlineExtents(in)
+		exts, err := inlineExtentsIn(sb, in)
 		if err != nil {
 			return nil, fmt.Errorf("xfs: inode %d extents: %w", in.num, err)
 		}
@@ -92,7 +92,7 @@ func readSymlinkTarget(r io.ReaderAt, partOff int64, sb *superblock, in *inode) 
 	)
 	switch in.format {
 	case inodeFmtExtents:
-		exts, err = inlineExtents(in)
+		exts, err = inlineExtentsIn(sb, in)
 	case inodeFmtBtree:
 		exts, err = btreeExtents(r, partOff, sb, in)
 	default:
@@ -138,8 +138,10 @@ func readSymlinkTarget(r io.ReaderAt, partOff int64, sb *superblock, in *inode) 
 // (format == inodeFmtExtents).
 func inlineExtents(in *inode) ([]extent, error) {
 	fork := in.dataFork()
+	// Compare in uint64: nExts is attacker-controlled and nExts*16 wraps int
+	// on a 32-bit build.
 	nExts := int(in.nExts)
-	if len(fork) < nExts*16 {
+	if uint64(in.nExts) > uint64(len(fork))/16 {
 		return nil, fmt.Errorf("data fork too small for %d extents", nExts)
 	}
 	exts := make([]extent, nExts)
@@ -168,6 +170,9 @@ func btreeExtents(r io.ReaderAt, partOff int64, sb *superblock, in *inode) ([]ex
 		return nil, err
 	}
 	if err := validateExtents(exts, in.num); err != nil {
+		return nil, err
+	}
+	if err := checkExtentsInVolume(sb, exts, in.num); err != nil {
 		return nil, err
 	}
 	return exts, nil
@@ -296,7 +301,11 @@ func readExtents(r io.ReaderAt, partOff int64, sb *superblock, exts []extent, si
 		if byteEnd > size {
 			byteEnd = size
 		}
-		// Reject a forged startBlock whose byte offset overflows int64.
+		// Reject a forged run that leaves the volume (or whose byte offset
+		// overflows int64) before it becomes a read offset.
+		if err := sb.checkFsbRun(e.startBlock, uint64(e.count)); err != nil {
+			return nil, err
+		}
 		physOff, err := blockByteOffset(partOff, sb, e.startBlock)
 		if err != nil {
 			return nil, err
