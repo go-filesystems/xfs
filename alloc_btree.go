@@ -34,6 +34,26 @@ func allocMaxInternal(blockLen, hdrSize int) int {
 	return (blockLen - hdrSize) / (allocKeySize + allocPtrSize)
 }
 
+// checkBtreeNode refuses a short-form btree block whose header claims more
+// records than the block can hold: leaf records are recSize bytes each,
+// interior nodes hold keyPtr (key+pointer) bytes per entry. A forged numrecs
+// would otherwise drive every record loop past the end of the block.
+func checkBtreeNode(blk []byte, hdrSize, recSize, keyPtr int) error {
+	if len(blk) < hdrSize || hdrSize < 8 {
+		return fmt.Errorf("xfs: btree block too small: %w", ErrBlockOutOfRange)
+	}
+	lvl := int(binary.BigEndian.Uint16(blk[4:]))
+	n := int(binary.BigEndian.Uint16(blk[6:]))
+	per := recSize
+	if lvl != 0 {
+		per = keyPtr
+	}
+	if n > (len(blk)-hdrSize)/per {
+		return fmt.Errorf("xfs: btree block claims %d records at level %d: %w", n, lvl, ErrBlockOutOfRange)
+	}
+	return nil
+}
+
 // allocMaxLeaf returns the maximum number of records an alloc-btree leaf of
 // length blockLen (header hdrSize) can hold.
 func allocMaxLeaf(blockLen, hdrSize int) int {
