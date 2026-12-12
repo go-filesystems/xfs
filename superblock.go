@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"strings"
 )
@@ -200,6 +201,22 @@ func readSuperblock(r io.ReaderAt, partOff int64) (*superblock, error) {
 	if err := validateGeometry(sb); err != nil {
 		return nil, err
 	}
+	if err := sb.checkIno(sb.rootIno); err != nil {
+		return nil, fmt.Errorf("xfs: bad root inode: %w", err)
+	}
+	if hasCRC {
+		// The v5 superblock CRC covers the whole first sector.
+		sec := buf
+		if int(sb.sectorSize) != len(buf) {
+			sec = make([]byte, sb.sectorSize)
+			if err := readBytes(r, partOff, sec); err != nil {
+				return nil, fmt.Errorf("xfs: read superblock sector: %w", err)
+			}
+		}
+		if !verifyCRC(sec, sbOffCRC, len(sec)) {
+			return nil, fmt.Errorf("xfs: superblock: %w", ErrBadChecksum)
+		}
+	}
 	return sb, nil
 }
 
@@ -215,7 +232,55 @@ const (
 	// the 176-byte v3 inode core plus a usable data fork.
 	minInodeSize = 256
 	maxInodeSize = 2048
+	// minSectorSize / maxSectorSize bound sb_sectsize (XFS_MIN/MAX_SECTORSIZE).
+	minSectorSize = 512
+	maxSectorSize = 32768
 )
+
+// errBlockRun is wrapped by every refusal of an on-disk block run that does not
+// lie inside the volume it claims to belong to.
+var errBlockRun = ErrBlockOutOfRange
+
+// checkFsbRun verifies that the count filesystem blocks starting at the packed
+// fsbno lie entirely inside one allocation group of this volume and inside
+// sb_dblocks: agno < agcount, agbno+count <= the AG's length, and the physical
+// block run ends within the data area. It is overflow-safe for any uint64
+// fsbno and any count. Every on-disk block address (extent record, btree
+// pointer, sibling link) must pass it before it becomes a read or write offset
+// (libxfs xfs_verify_fsbno / xfs_verify_fsbext).
+func (sb *superblock) checkFsbRun(fsbno uint64, count uint64) error {
+	if sb.agBlkLog >= 64 {
+		return fmt.Errorf("xfs: block %d: %w", fsbno, errBlockRun)
+	}
+	agno := fsbno >> uint64(sb.agBlkLog)
+	agbno := fsbno & ((uint64(1) << uint64(sb.agBlkLog)) - 1)
+	if agno >= uint64(sb.agCount) {
+		return fmt.Errorf("xfs: block %d: allocation group %d >= agcount %d: %w", fsbno, agno, sb.agCount, errBlockRun)
+	}
+	agLen := uint64(sb.agLength(uint32(agno)))
+	if agbno >= agLen || count > agLen-agbno {
+		return fmt.Errorf("xfs: block run %d+%d leaves allocation group %d (%d blocks): %w", fsbno, count, agno, agLen, errBlockRun)
+	}
+	return nil
+}
+
+// checkIno verifies an inode number against the geometry: its AG exists and
+// the inode's block lies inside that AG (xfs_verify_ino).
+func (sb *superblock) checkIno(ino uint64) error {
+	shift := uint64(sb.agBlkLog) + uint64(sb.inopBLog)
+	if shift >= 64 {
+		return fmt.Errorf("xfs: inode %d: %w", ino, errBlockRun)
+	}
+	agno := ino >> shift
+	if agno >= uint64(sb.agCount) {
+		return fmt.Errorf("xfs: inode %d: allocation group %d >= agcount %d: %w", ino, agno, sb.agCount, errBlockRun)
+	}
+	agblock := (ino & ((uint64(1) << shift) - 1)) >> uint64(sb.inopBLog)
+	if agblock >= uint64(sb.agLength(uint32(agno))) {
+		return fmt.Errorf("xfs: inode %d: block %d beyond allocation group %d: %w", ino, agblock, agno, errBlockRun)
+	}
+	return nil
+}
 
 // validateGeometry rejects superblocks whose geometry would let a corrupt or
 // hostile image drive an out-of-bounds slice, a bad allocation, or a
@@ -234,9 +299,31 @@ func validateGeometry(sb *superblock) error {
 		return fmt.Errorf("xfs: invalid block size %d (must be a power of two in [%d,%d])",
 			sb.blockSize, minBlockSize, maxBlockSize)
 	}
+	// Sector size: power of two in [512, 32768] (XFS_MIN/MAX_SECTORSIZE). The
+	// AGF/AGI/AGFL buffers are sectSize bytes and are indexed at fixed offsets
+	// (up to ~224), so a tiny sector size would panic on a slice bound.
+	if sb.sectorSize < minSectorSize || sb.sectorSize > maxSectorSize ||
+		bits.OnesCount32(sb.sectorSize) != 1 {
+		return fmt.Errorf("xfs: invalid sector size %d (must be a power of two in [%d,%d])",
+			sb.sectorSize, minSectorSize, maxSectorSize)
+	}
 	if sb.blockSize < sb.sectorSize {
 		return fmt.Errorf("xfs: block size %d smaller than sector size %d",
 			sb.blockSize, sb.sectorSize)
+	}
+	// The data area must be non-empty, its byte size must fit an int64 (so no
+	// block->offset product can wrap), and sb_agcount must agree with sb_dblocks
+	// and sb_agblocks (xfs_validate_sb_common: dblocks <= agcount*agblocks and
+	// the last AG is non-empty).
+	if sb.dBlocks == 0 || sb.dBlocks > uint64(math.MaxInt64)/uint64(sb.blockSize) {
+		return fmt.Errorf("xfs: invalid sb_dblocks %d", sb.dBlocks)
+	}
+	if want := (sb.dBlocks + uint64(sb.agBlocks) - 1) / uint64(sb.agBlocks); want != uint64(sb.agCount) {
+		return fmt.Errorf("xfs: sb_agcount %d inconsistent with sb_dblocks %d / sb_agblocks %d (want %d)",
+			sb.agCount, sb.dBlocks, sb.agBlocks, want)
+	}
+	if uint64(sb.agBlocks) > sb.dBlocks {
+		return fmt.Errorf("xfs: sb_agblocks %d larger than sb_dblocks %d", sb.agBlocks, sb.dBlocks)
 	}
 	// C1: inodeSize must be a power of two in {256,512,1024,2048} and at least
 	// the 176-byte inode core so dataFork() (raw[176:]) and every fixed-offset

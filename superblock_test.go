@@ -39,6 +39,10 @@ func buildSBBuf(
 	buf[sbOffDirBlkLog] = dirBlkLog
 	be.PutUint32(buf[sbOffFeatIncompat:], featIncompat)
 	be.PutUint32(buf[sbOffFeatures2:], feat2)
+	be.PutUint64(buf[sbOffDBlocks:], uint64(agBlocks)*uint64(agCount))
+	if versionNum&0xF == 5 {
+		updateCRC(buf, sbOffCRC, len(buf))
+	}
 	return buf
 }
 

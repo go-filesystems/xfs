@@ -177,7 +177,7 @@ func quotaWriteDquots(rw readerWriterAt, partOff int64, sb *superblock, qino uin
 	if err != nil {
 		return err
 	}
-	exts, err := inlineExtents(in)
+	exts, err := inlineExtentsIn(sb, in)
 	if err != nil {
 		return err
 	}

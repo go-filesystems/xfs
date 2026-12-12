@@ -134,13 +134,18 @@ func agfBlock(r io.ReaderAt, partOff int64, sb *superblock, ag uint32) ([]byte, 
 	if magic != magicAGF {
 		return nil, fmt.Errorf("xfs: AG %d bad AGF magic 0x%08X", ag, magic)
 	}
+	if sb.hasCRC {
+		if err := checkCRC(buf, agfOffCRC, fmt.Sprintf("AG %d AGF", ag)); err != nil {
+			return nil, err
+		}
+	}
 	return buf, nil
 }
 
 // writeAGF writes back a modified AGF block, updating its CRC if v5.
 func writeAGF(rw io.WriterAt, partOff int64, sb *superblock, ag uint32, buf []byte) error {
 	if sb.hasCRC {
-		updateCRC(buf, agfOffCRC, 512)
+		updateCRC(buf, agfOffCRC, len(buf))
 	}
 	off := sb.agFByteOffset(partOff, ag)
 	if _, err := rw.WriteAt(buf, off); err != nil {
@@ -160,13 +165,18 @@ func agiBlock(r io.ReaderAt, partOff int64, sb *superblock, ag uint32) ([]byte, 
 	if magic != magicAGI {
 		return nil, fmt.Errorf("xfs: AG %d bad AGI magic 0x%08X", ag, magic)
 	}
+	if sb.hasCRC {
+		if err := checkCRC(buf, agiOffCRC, fmt.Sprintf("AG %d AGI", ag)); err != nil {
+			return nil, err
+		}
+	}
 	return buf, nil
 }
 
 // writeAGI writes back a modified AGI block.
 func writeAGI(rw io.WriterAt, partOff int64, sb *superblock, ag uint32, buf []byte) error {
 	if sb.hasCRC {
-		updateCRC(buf, agiOffCRC, 512)
+		updateCRC(buf, agiOffCRC, len(buf))
 	}
 	off := sb.agIByteOffset(partOff, ag)
 	if _, err := rw.WriteAt(buf, off); err != nil {
@@ -220,7 +230,7 @@ func syncSuperblockCounts(rw readerWriterAt, partOff int64, sb *superblock) erro
 		ifree += uint64(be.Uint32(agi[agiOffFreeCount:]))
 	}
 
-	buf := make([]byte, 512)
+	buf := make([]byte, sb.sectSize())
 	if err := readBytes(rw, partOff, buf); err != nil {
 		return fmt.Errorf("xfs: sync SB counts: read SB: %w", err)
 	}
@@ -228,7 +238,7 @@ func syncSuperblockCounts(rw readerWriterAt, partOff int64, sb *superblock) erro
 	be.PutUint64(buf[sbOffIfree:], ifree)
 	be.PutUint64(buf[sbOffFdblocks:], fdblocks)
 	if sb.hasCRC {
-		updateCRC(buf, sbOffCRC, sbCRCLen)
+		updateCRC(buf, sbOffCRC, len(buf))
 	}
 	if _, err := rw.WriteAt(buf, partOff); err != nil {
 		return fmt.Errorf("xfs: sync SB counts: write SB: %w", err)
@@ -696,6 +706,9 @@ func freeBlocks(rw readerWriterAt, partOff int64, sb *superblock, absStartBlock 
 	// power-of-two sb_agblocks (our own Format), and would mis-compute ag/agbno on
 	// a real mkfs.xfs image (non-power-of-two sb_agblocks) — corrupting free-space
 	// accounting on a read-modify-write. See superblock.fsbToAgAgbno / agAbsBlock.
+	if err := sb.checkFsbRun(absStartBlock, uint64(nBlocks)); err != nil {
+		return err
+	}
 	ag, agStartRel := sb.fsbToAgAgbno(absStartBlock)
 
 	agfBuf, err := allocAGFBlock(rw, partOff, sb, ag)

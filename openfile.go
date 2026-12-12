@@ -40,7 +40,7 @@ func (fs *xfsFS) OpenFile(path string) (filesystem.File, error) {
 		}
 		f.inline = append([]byte(nil), in.dataFork()[:in.size]...)
 	case inodeFmtExtents:
-		if f.exts, err = inlineExtents(in); err != nil {
+		if f.exts, err = inlineExtentsIn(fs.sb, in); err != nil {
 			return nil, fmt.Errorf("xfs: inode %d extents: %w", in.num, err)
 		}
 	case inodeFmtBtree:
@@ -106,6 +106,9 @@ func (f *xfsFile) readExtents(dst []byte, off int64) error {
 		lo, top := max(eStart, off), min(eEnd, hi)
 		if top <= lo {
 			continue
+		}
+		if err := f.fs.sb.checkFsbRun(e.startBlock, uint64(e.count)); err != nil {
+			return err
 		}
 		phys, err := blockByteOffset(f.fs.partOffset, f.fs.sb, e.startBlock)
 		if err != nil {

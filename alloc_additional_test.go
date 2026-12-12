@@ -42,10 +42,16 @@ func putBlock(rw *memRW, offset int64, blk []byte) {
 }
 
 func putAGF(rw *memRW, partOff int64, sb *superblock, ag uint32, buf []byte) {
+	if sb.hasCRC && len(buf) >= agfOffCRC+4 {
+		updateCRC(buf, agfOffCRC, len(buf))
+	}
 	putBlock(rw, sb.agFByteOffset(partOff, ag), buf)
 }
 
 func putAGI(rw *memRW, partOff int64, sb *superblock, ag uint32, buf []byte) {
+	if sb.hasCRC && len(buf) >= agiOffCRC+4 {
+		updateCRC(buf, agiOffCRC, len(buf))
+	}
 	putBlock(rw, sb.agIByteOffset(partOff, ag), buf)
 }
 
@@ -54,7 +60,7 @@ func putFSBlock(rw *memRW, partOff int64, sb *superblock, ag, agRel uint32, blk 
 }
 
 func makeAGFBuffer(sb *superblock, ag, bnoRoot, cntRoot, bnoLevel, cntLevel, freeBlks, longest uint32) []byte {
-	buf := make([]byte, sb.blockSize)
+	buf := make([]byte, sb.sectSize())
 	be := binary.BigEndian
 	be.PutUint32(buf[agfOffMagic:], magicAGF)
 	be.PutUint32(buf[agfOffSeqNo:], ag)
@@ -65,11 +71,14 @@ func makeAGFBuffer(sb *superblock, ag, bnoRoot, cntRoot, bnoLevel, cntLevel, fre
 	be.PutUint32(buf[agfOffCntLevel:], cntLevel)
 	be.PutUint32(buf[agfOffFreeBlks:], freeBlks)
 	be.PutUint32(buf[agfOffLongest:], longest)
+	if sb.hasCRC && len(buf) >= agfOffCRC+4 {
+		updateCRC(buf, agfOffCRC, len(buf))
+	}
 	return buf
 }
 
 func makeAGIBuffer(sb *superblock, ag, root, level, freeCount, newIno uint32) []byte {
-	buf := make([]byte, sb.blockSize)
+	buf := make([]byte, sb.sectSize())
 	be := binary.BigEndian
 	be.PutUint32(buf[agiOffMagic:], magicAGI)
 	be.PutUint32(buf[agiOffSeqNo:], ag)
@@ -78,6 +87,9 @@ func makeAGIBuffer(sb *superblock, ag, root, level, freeCount, newIno uint32) []
 	be.PutUint32(buf[agiOffLevel:], level)
 	be.PutUint32(buf[agiOffFreeCount:], freeCount)
 	be.PutUint32(buf[agiOffNewIno:], newIno)
+	if sb.hasCRC && len(buf) >= agiOffCRC+4 {
+		updateCRC(buf, agiOffCRC, len(buf))
+	}
 	return buf
 }
 

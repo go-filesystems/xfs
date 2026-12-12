@@ -703,6 +703,7 @@ func TestHardenReadInodeNrext64(t *testing.T) {
 	be.PutUint64(buf[inoOffFlags2:], xfsDiflag2Nrext64)
 	be.PutUint64(buf[inoOffBigNExtents:], 7) // big_nextents=7
 	be.PutUint32(buf[inoOffNExtents:], 0)    // legacy slot empty
+	updateCRC(buf, inoOffCRC, len(buf))
 	copy(image[off:], buf)
 
 	in, err := readInode(bytes.NewReader(image), 0, sb, 128)
