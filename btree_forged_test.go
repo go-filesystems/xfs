@@ -41,7 +41,11 @@ func TestBnoFindRecordForgedTree(t *testing.T) {
 	leaf := make([]byte, bs)
 	binary.BigEndian.PutUint16(leaf[6:], 0xFFFF)
 	allocReadAGBlock = func(io.ReaderAt, int64, *superblock, uint32, uint32) ([]byte, error) { return leaf, nil }
-	if _, _, _, err := bnoFindRecord(fs.f, fs.partOffset, sb, 0, 1, 1, 7); err == nil {
+	var ferr error
+	noPanic(t, "bnoFindRecord forged numrecs", func() {
+		_, _, _, ferr = bnoFindRecord(fs.f, fs.partOffset, sb, 0, 1, 1, 7)
+	})
+	if ferr == nil {
 		t.Fatal("forged numrecs accepted")
 	}
 

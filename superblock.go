@@ -322,9 +322,8 @@ func validateGeometry(sb *superblock) error {
 		return fmt.Errorf("xfs: sb_agcount %d inconsistent with sb_dblocks %d / sb_agblocks %d (want %d)",
 			sb.agCount, sb.dBlocks, sb.agBlocks, want)
 	}
-	if uint64(sb.agBlocks) > sb.dBlocks {
-		return fmt.Errorf("xfs: sb_agblocks %d larger than sb_dblocks %d", sb.agBlocks, sb.dBlocks)
-	}
+	// sb_agblocks > sb_dblocks is legal on a single-AG volume shrunk by
+	// xfs_growfs; agLength clamps the only AG to sb_dblocks.
 	// C1: inodeSize must be a power of two in {256,512,1024,2048} and at least
 	// the 176-byte inode core so dataFork() (raw[176:]) and every fixed-offset
 	// core read stay in bounds. Values 1..183 made the root-inode read OOB.
