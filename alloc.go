@@ -248,11 +248,17 @@ func syncSuperblockCounts(rw readerWriterAt, partOff int64, sb *superblock) erro
 
 // readAGBlock reads an AG-relative block by converting to absolute first.
 func readAGBlock(r io.ReaderAt, partOff int64, sb *superblock, ag, agRel uint32) ([]byte, error) {
+	if agRel >= sb.agLength(ag) {
+		return nil, fmt.Errorf("xfs: AG %d block %d beyond AG length: %w", ag, agRel, ErrBlockOutOfRange)
+	}
 	return readRawBlock(r, partOff, sb, sb.agAbsBlock(ag, agRel))
 }
 
 // writeAGBlock writes an AG-relative block, updating the v5 B-tree CRC.
 func writeAGBTree(rw io.WriterAt, partOff int64, sb *superblock, ag, agRel uint32, blk []byte) error {
+	if agRel >= sb.agLength(ag) {
+		return fmt.Errorf("xfs: AG %d block %d beyond AG length: %w", ag, agRel, ErrBlockOutOfRange)
+	}
 	if sb.hasCRC {
 		updateCRC(blk, btreeCRCOff, len(blk))
 	}
