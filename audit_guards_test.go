@@ -172,8 +172,11 @@ func TestAuditReadSuperblockGuards(t *testing.T) {
 	if _, err := readSuperblock(bytes.NewReader(s), 0); err != nil {
 		t.Errorf("1024-byte sector with a valid CRC refused: %v", err)
 	}
-	if _, err := readSuperblock(bytes.NewReader(s[:512]), 0); err == nil {
-		t.Error("superblock whose second sector half is missing accepted")
+	// The read failure itself must be reported, not a checksum error over a
+	// zero-padded buffer.
+	if _, err := readSuperblock(bytes.NewReader(s[:512]), 0); err == nil ||
+		errors.Is(err, ErrBadChecksum) || !strings.Contains(err.Error(), "read superblock sector") {
+		t.Errorf("superblock whose second sector half is missing: err = %v, want a read error", err)
 	}
 	s[900] ^= 0xff
 	if _, err := readSuperblock(bytes.NewReader(s), 0); !errors.Is(err, ErrBadChecksum) {
@@ -258,13 +261,17 @@ func TestAuditInlineExtentsCount(t *testing.T) {
 	in := &inode{num: 7, raw: make([]byte, 256)}
 	fit := uint32(len(in.dataFork()) / 16)
 	in.nExts = fit + 1
-	if _, err := inlineExtents(in); err == nil || !strings.Contains(err.Error(), "too small") {
-		t.Errorf("nExts %d: err = %v, want 'too small'", in.nExts, err)
-	}
+	noPanic(t, "inlineExtents(fit+1)", func() {
+		if _, err := inlineExtents(in); err == nil || !strings.Contains(err.Error(), "too small") {
+			t.Errorf("nExts %d: err = %v, want 'too small'", in.nExts, err)
+		}
+	})
 	in.nExts = 1<<32 - 1
-	if _, err := inlineExtents(in); err == nil || !strings.Contains(err.Error(), "too small") {
-		t.Errorf("nExts max: err = %v, want 'too small'", err)
-	}
+	noPanic(t, "inlineExtents(max)", func() {
+		if _, err := inlineExtents(in); err == nil || !strings.Contains(err.Error(), "too small") {
+			t.Errorf("nExts max: err = %v, want 'too small'", err)
+		}
+	})
 	in.nExts = fit
 	if _, err := inlineExtents(in); err != nil && strings.Contains(err.Error(), "too small") {
 		t.Errorf("nExts %d (exactly fits) refused as too small: %v", fit, err)
