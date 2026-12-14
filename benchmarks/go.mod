@@ -7,7 +7,7 @@ go 1.27.4
 
 require (
 	github.com/go-filesystems/interface v0.6.0
-	github.com/go-filesystems/xfs v0.5.2
+	github.com/go-filesystems/xfs v0.5.4
 )
 
 require (
